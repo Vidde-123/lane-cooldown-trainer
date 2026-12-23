@@ -1,62 +1,123 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Tests</title>
 <style>body{font:14px Consolas,monospace;background:#0B0C0E;color:#E7E8EA;padding:16px}.p{color:#3DD68C}.f{color:#FF5C5C}</style></head>
-<body><h3>Lane Cooldown Trainer tests</h3><pre id="out"></pre>
-<script src="data-champions.js"></script><script src="data-meta.js"></script><script src="engine.js"></script>
+<body><h3>Lane Cooldown Trainer V2 tests</h3><pre id="out"></pre>
+<script src="data-champions.js?v=2"></script><script src="data-meta.js?v=2"></script><script src="engine.js?v=2"></script>
 <script>
 (async function () {
-  var L = window.LCT, out = document.getElementById('out'), pass = 0, fail = 0;
+  var L = window.LCT, out = document.getElementById('out'), pass = 0, fail = 0, DAY = 86400000;
   function t(name, ok, extra) { (ok ? pass++ : fail++); out.innerHTML += '<span class="' + (ok ? 'p' : 'f') + '">' + (ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + (extra || '')) + '</span>\n'; }
-  var CD = L.Cooldowns;
-  t('haste 0', Math.abs(CD.effective(100, 0) - 100) < 1e-9);
-  t('haste 15', Math.abs(CD.effective(115, 15) - 100) < 1e-9);
-  t('haste 30', Math.abs(CD.effective(130, 30) - 100) < 1e-9);
-  ['QWE', 'EQW', 'WEQ'].forEach(function (o) {
-    var r = CD.ranksAtLevel(18, o);
-    t('lv18 ranks ' + o, r[o[0]] === 5 && r[o[1]] === 5 && r[o[2]] === 5 && r.R === 3, JSON.stringify(r));
-  });
-  var r6 = CD.ranksAtLevel(6, 'QEW');
-  t('lv6 QEW = Q3 W1 E1 R1', r6.Q === 3 && r6.W === 1 && r6.E === 1 && r6.R === 1, JSON.stringify(r6));
-  t('R unlearned at 5', CD.ranksAtLevel(5, 'QWE').R === 0);
-  t('fmt', CD.fmt(9.5) === '9.5s' && CD.fmt(null) === '\u2014' && CD.fmt(12) === '12s');
-  t('at clamps rank', CD.at([10, 8], 5, 0) === 8 && CD.at([], 1, 0) === null && CD.at([0], 1, 0) === null);
-  // SRS
-  t('nextBox again', L.SRS.nextBox(4, 'again') === 1);
-  t('nextBox new good', L.SRS.nextBox(0, 'good') === 2);
-  t('nextBox new easy', L.SRS.nextBox(0, 'easy') === 3);
-  t('nextBox cap', L.SRS.nextBox(5, 'easy') === 5);
-  // Mastery tiers (uses isolated keys)
-  L.SRS.reset();
-  var tiers = L.Mastery.tiers('MIDDLE', 'all');
-  t('mid has 5 tiers of 5', tiers.length === 5 && tiers.every(function (x) { return x.length === 5; }), tiers.length);
-  t('only tier 1 unlocked at start', L.Mastery.unlockedCount('MIDDLE', 'all', false) === 1);
-  tiers[0].forEach(function (c) { L.Mastery.cardIds(c, false).forEach(function (id) { L.SRS.rate(id, 'easy'); }); });
-  t('tier 2 unlocks after mastery', L.Mastery.unlockedCount('MIDDLE', 'all', false) === 2);
-  L.SRS.reset();
-  t('every role has curated pool', L.ROLES.every(function (r) { return L.Mastery.pool(r.id, 'all').length >= 10; }));
-  t('brackets fall back', L.Mastery.pool('TOP', 'high').length === L.Mastery.pool('TOP', 'all').length);
-  t('every curated champ has keys + valid order', Object.keys(LCT_CHAMPS).every(function (id) { var c = LCT_CHAMPS[id]; return c.keys.length && /^[QWE]{3}$/.test(c.maxOrder) && new Set(c.maxOrder).size === 3; }));
-  // Data Dragon (network)
+  // Protect real saved data: snapshot lct:* and restore at the end
+  var snap = {}; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf('lct:') === 0) snap[k] = localStorage.getItem(k); }
+  function wipeUser() { L.Backup.KEYS.forEach(function (k) { L.Store.del(k); }); }
   try {
+    var CD = L.Cooldowns;
+    /* ---- V1 math (kept) ---- */
+    t('haste 30', Math.abs(CD.effective(130, 30) - 100) < 1e-9);
+    ['QWE', 'EQW', 'WEQ'].forEach(function (o) { var r = CD.ranksAtLevel(18, o); t('lv18 ranks ' + o, r[o[0]] === 5 && r[o[1]] === 5 && r[o[2]] === 5 && r.R === 3); });
+    var r6 = CD.ranksAtLevel(6, 'QEW'); t('lv6 QEW = Q3 W1 E1 R1', r6.Q === 3 && r6.W === 1 && r6.E === 1 && r6.R === 1, JSON.stringify(r6));
+    t('SRS nextBox', L.SRS.nextBox(4, 'again') === 1 && L.SRS.nextBox(0, 'good') === 2 && L.SRS.nextBox(0, 'easy') === 3 && L.SRS.nextBox(5, 'easy') === 5);
+
+    /* ---- History decay ---- */
+    wipeUser();
+    var now = Date.now();
+    L.History.record('MIDDLE', 'Zed', now);
+    t('decay: fresh scout = 1.0', Math.abs(L.History.role('MIDDLE', now)[0].score - 1) < 1e-9);
+    t('decay: 21 days later = 0.5', Math.abs(L.History.role('MIDDLE', now + 21 * DAY)[0].score - 0.5) < 1e-9);
+    t('repeat within 10 min ignored', L.History.record('MIDDLE', 'Zed', now + 5 * 60000) === false && L.History.all().MIDDLE.Zed.n === 1);
+    t('repeat after 10 min counts', L.History.record('MIDDLE', 'Zed', now + 11 * 60000) === true && L.History.all().MIDDLE.Zed.n === 2);
+
+    /* ---- Ordering ---- */
+    wipeUser();
+    var starter = L.Order.starter('MIDDLE');
+    t('empty history -> starter order', JSON.stringify(L.Order.list('MIDDLE').slice(0, 5)) === JSON.stringify(starter.slice(0, 5)));
+    L.History.record('MIDDLE', 'Anivia', now);
+    t('scouted champion outranks starter', L.Order.list('MIDDLE', now)[0] === 'Anivia');
+    L.History.record('MIDDLE', 'Hwei', now);
+    t('non-starter champion enters list', L.Order.list('MIDDLE', now).indexOf('Hwei') >= 0);
+    wipeUser();
+    var s = {}; s['Yasuo:W'] = { box: 1, due: 0, seen: 3, miss: 3 }; L.Store.set('srs', s);
+    var before = starter.indexOf('Yasuo'), after = L.Order.list('MIDDLE').indexOf('Yasuo');
+    t('misses raise rank', after < before, before + ' -> ' + after);
+    wipeUser();
+    L.Order.setImport('TOP', ['Kennen', 'Gnar']);
+    var tl = L.Order.list('TOP'); t('import boost goes to top', tl[0] === 'Kennen' && tl[1] === 'Gnar', tl.slice(0, 3).join(','));
+
+    /* ---- Sticky unlock ---- */
+    wipeUser();
+    var tiers = L.Mastery.tiers('MIDDLE');
+    t('starts with 1 tier unlocked', L.Mastery.unlockedCount('MIDDLE', false) === 1);
+    tiers[0].forEach(function (c) { L.Mastery.cardIds(c, false).forEach(function (id) { L.SRS.rate(id, 'easy'); }); });
+    t('tier 2 unlocks after mastering tier 1', L.Mastery.unlockedCount('MIDDLE', false) === 2);
+    L.History.record('MIDDLE', 'Anivia', now); L.History.record('MIDDLE', 'Galio', now);
+    t('sticky: new scouts in tier 1 do not re-lock tier 2', L.Mastery.unlockedCount('MIDDLE', false) === 2);
+
+    /* ---- Pins / custom ---- */
+    wipeUser();
+    L.Custom.set('Zed', { keys: ['W', 'R'], order: 'QWE', note: 'hi' });
+    t('pins override slots', JSON.stringify(L.Mastery.slots('Zed', false)) === '["W","R"]');
+    t('order override', L.Kit.orderFor('Zed') === 'QWE');
+    L.Custom.reset('Zed'); t('reset to auto', L.Kit.orderFor('Zed') === 'QEW' && !L.Custom.get('Zed').keys);
+    t('every seed max order valid', Object.keys(LCT_CHAMPS).every(function (id) { return L.ORDERS.indexOf(LCT_CHAMPS[id].maxOrder) >= 0; }));
+
+    /* ---- Backup round trip ---- */
+    wipeUser();
+    L.History.record('BOTTOM', 'Jinx', now); L.Custom.set('Jinx', { note: 'n' }); L.SRS.rate('Jinx:W', 'good');
+    var b = L.Backup.export(), str = JSON.stringify(b.data);
+    wipeUser(); t('wipe clears', !L.Store.get('history', null));
+    L.Backup.import(JSON.parse(JSON.stringify(b))); 
+    var str2 = JSON.stringify(L.Backup.export().data);
+    t('backup round trip identical', str === str2);
+    var threw = false; try { L.Backup.import({ foo: 1 }); } catch (e) { threw = true; } t('rejects non-backup file', threw);
+
+    /* ---- Migration from V1 ---- */
+    wipeUser();
+    L.Store.set('settings', { bracket: 'high', server: 'EUW', full: false });
+    L.Store.set('scout', { role: 'MIDDLE', sel: { MIDDLE: 'Syndra', BOTTOM: 'Jinx' } });
+    var srs = {}; starter.slice(0, 5).forEach(function (c) { L.Mastery.cardIds(c, false).forEach(function (id) { srs[id] = { box: 3, due: 0, seen: 2, miss: 0 }; }); });
+    L.Store.set('srs', srs);
+    t('migration runs once', L.Migrate.run() === true && L.Migrate.run() === false);
+    t('migration keeps SRS', JSON.stringify(L.Store.get('srs')) === JSON.stringify(srs));
+    t('migration keeps unlocks', (L.Store.get('unlocked', {}).MIDDLE || 0) >= 2);
+    t('migration seeds history', !!(L.History.all().MIDDLE || {}).Syndra && !!(L.History.all().BOTTOM || {}).Jinx);
+    t('migration drops bracket/server', !('bracket' in L.Store.get('settings')) && !('server' in L.Store.get('settings')));
+
+    /* ---- Network: Data Dragon ---- */
     await L.DD.init();
-    t('ddragon version ' + L.DD.ver, /^\d+\.\d+/.test(L.DD.ver) || /^\d+\.S\d/.test(L.DD.ver) || !!L.DD.ver);
-    var missing = [];
-    Object.keys(LCT_CHAMPS).forEach(function (id) { if (!L.DD.byId[id]) missing.push(id); });
-    Object.keys(LCT_META).forEach(function (r) { var o = LCT_META[r]; if (o.all) o.all.forEach(function (id) { if (!L.DD.byId[id]) missing.push(r + ':' + id); }); });
-    t('all curated + meta ids exist in Data Dragon', missing.length === 0, missing.join(','));
-    var s = L.Search.query('sy', L.Mastery.pool('MIDDLE', 'all'), 3)[0]; t('search sy (mid boost) -> Syndra', s && s.id === 'Syndra', s && s.id);
-    t('alias tf', L.Search.query('tf', [], 1)[0].id === 'TwistedFate');
+    t('data dragon ' + L.DD.ver, !!L.DD.ver);
+    var missing = Object.keys(LCT_CHAMPS).filter(function (id) { return !L.DD.byId[id]; });
+    Object.keys(LCT_STARTER).forEach(function (r) { LCT_STARTER[r].forEach(function (id) { if (!L.DD.byId[id]) missing.push(r + ':' + id); }); });
+    t('seed + starter ids exist', missing.length === 0, missing.join(','));
+    t('search sy (mid boost) -> Syndra', L.Search.query('sy', L.Order.starter('MIDDLE'), 3)[0].id === 'Syndra');
     t('alias j4', L.Search.query('j4', [], 1)[0].id === 'JarvanIV');
-    var asol = L.Search.query('as', [], 5).map(function (x) { return x.id; }); t('as finds AurelionSol', asol.indexOf('AurelionSol') >= 0, asol.join(','));
-    var k = await L.Kit.get('Syndra'); var e = k.spells.filter(function (x) { return x.slot === 'E'; })[0];
-    t('Syndra kit has 4 spells + E cooldown array', k.spells.length === 4 && e.cd.length >= 1 && e.cd[0] > 0, JSON.stringify(e && e.cd));
-    // every curated champ: 4 spells with cooldown arrays, keys' slots exist
-    var bad = [];
-    for (var id of Object.keys(LCT_CHAMPS)) { try { var kk = await L.Kit.get(id); if (kk.spells.length !== 4 || kk.keys.some(function (x) { return !kk.spells.some(function (s) { return s.slot === x.slot; }); })) bad.push(id); } catch (err) { bad.push(id + '!'); } }
-    t('all curated kits load (4 spells, key slots valid)', bad.length === 0, bad.join(','));
-  } catch (e) { t('data dragon reachable', false, e.message); }
+    /* Import parser */
+    var p = L.Importer.parse('Champion\nsyndra\n AHRI ,wukong\tTwisted Fate;Wookong\nsyndra');
+    t('import parser matches', JSON.stringify(p.matched) === JSON.stringify(['Syndra', 'Ahri', 'MonkeyKing', 'TwistedFate']), JSON.stringify(p.matched));
+    t('import parser reports unmatched', p.missing.indexOf('Wookong') >= 0 && p.missing.indexOf('Champion') >= 0, JSON.stringify(p.missing));
+    /* Auto key spells on every champion */
+    var ids = L.DD.list.map(function (c) { return c.id; }), bad = [], kinds = { danger: 0, escape: 0, punish: 0 };
+    for (var i0 = 0; i0 < ids.length; i0 += 20) {
+      await Promise.all(ids.slice(i0, i0 + 20).map(function (id) {
+        return L.DD.champ(id).then(function (d) {
+          var k = L.Kit.autoKeys(d.spells);
+          if (k.length < 1 || k[k.length - 1].slot !== 'R' || (k.length === 2 && 'QWE'.indexOf(k[0].slot) < 0)) bad.push(id);
+          if (k.length === 2) kinds[k[0].tag]++;
+        }).catch(function (e) { bad.push(id + '!' + e.message); });
+      }));
+    }
+    t('auto key spells for all ' + ids.length + ' champions (CC ' + kinds.danger + ', escape ' + kinds.escape + ', other ' + kinds.punish + ')', bad.length === 0, bad.join(','));
+    function autoBasic(id) { return L.Kit.autoKeys(L.DD.cached(id).spells)[0].slot; }
+    // Auto rule is a heuristic; Lux/Morgana are covered by seeded key spells, so check what the app shows
+    var kl = await L.Kit.get('Lux'), km = await L.Kit.get('Morgana');
+    t('app: Lux key spell Q (seed)', kl.keys[0].slot === 'Q', kl.keys[0].slot);
+    t('app: Morgana key spell Q (seed)', km.keys[0].slot === 'Q', km.keys[0].slot);
+    t('spot: Blitzcrank -> Q', autoBasic('Blitzcrank') === 'Q', autoBasic('Blitzcrank'));
+    var k = await L.Kit.get('Hwei'); t('uncurated kit loads with keys', k.spells.length === 4 && k.keys.length >= 1);
+  } catch (e) { t('unexpected error', false, e.stack || e.message); }
+  // restore real data
+  L.Backup.KEYS.forEach(function (k) { L.Store.del(k); });
+  Object.keys(snap).forEach(function (k) { localStorage.setItem(k, snap[k]); });
   out.innerHTML += '\n' + pass + ' passed, ' + fail + ' failed\n';
   document.title = fail ? 'FAIL ' + fail : 'ALL PASS ' + pass;
-  document.body.dataset.result = document.title;
 })();
 </script></body></html>

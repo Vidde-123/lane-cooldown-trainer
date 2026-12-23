@@ -41,20 +41,39 @@
 
   /* ---------------- Settings ---------------- */
   function settings() {
-    var s = L.settings.get();
-    view.innerHTML = '<div class="stack" style="max-width:560px"><h1>Settings</h1>' +
-      '<div class="card stack"><div class="field"><label class="sub" for="s-br">Rank bracket (orders the matchup lists)</label><select id="s-br">' +
-      window.LCT_META.brackets.map(function (b) { return '<option value="' + b.id + '"' + (s.bracket === b.id ? ' selected' : '') + '>' + b.label + '</option>'; }).join('') + '</select></div>' +
-      '<div class="field"><label class="sub" for="s-sv">Server (label only for now)</label><select id="s-sv">' +
-      ['EUW', 'EUNE', 'NA', 'KR', 'OCE', 'BR', 'LAN', 'LAS', 'TR', 'RU', 'JP'].map(function (x) { return '<option' + (s.server === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
-      '<label class="row" style="gap:8px"><input type="checkbox" id="s-full"' + (s.full ? ' checked' : '') + '> Train the full kit (Q W E R) instead of key spells + R</label></div>' +
-      '<div class="card stack"><h3>Data</h3><div class="sub">Champion data: Riot Data Dragon, patch <b>' + esc(DD.ver || '?') + '</b>' + (DD.offline ? ' (offline cache)' : '') + '.<br>Matchup order: ' + esc(window.LCT_META.patchLabel) + '</div>' +
-      '<div class="row wrap-r"><button class="btn" id="s-reset-p">Reset progress</button><button class="btn" id="s-reset-all">Reset everything</button></div></div></div>';
-    view.querySelector('#s-br').addEventListener('change', function (e) { L.settings.set({ bracket: e.target.value }); });
-    view.querySelector('#s-sv').addEventListener('change', function (e) { L.settings.set({ server: e.target.value }); });
-    view.querySelector('#s-full').addEventListener('change', function (e) { L.settings.set({ full: e.target.checked }); });
-    view.querySelector('#s-reset-p').addEventListener('click', function () { if (confirm('Reset all flashcard, quiz and match progress?')) { L.SRS.reset(); L.Store.del('stats'); L.Store.del('train'); } });
-    view.querySelector('#s-reset-all').addEventListener('click', function () { if (confirm('Reset all saved data on this device?')) { L.Store.clearPrefix(''); location.reload(); } });
+    var s = L.settings.get(), imp = L.Store.get('import', {});
+    view.innerHTML = '<div class="stack" style="max-width:600px"><h1>Settings</h1>' +
+      '<div class="card stack"><label class="row" style="gap:8px"><input type="checkbox" id="s-full"' + (s.full ? ' checked' : '') + '> Train the full kit (Q W E R) instead of key spells + R</label></div>' +
+      '<div class="card stack"><div><h3>Import a matchup list</h3><div class="sub">Paste champion names (one per line, or a spreadsheet column). They get boosted to the top of that role\u2019s Train order; your own scouting still counts.</div></div>' +
+      '<div class="row wrap-r"><select id="s-irole" aria-label="Role">' + L.ROLES.map(function (r) { return '<option value="' + r.id + '">' + r.label + (imp[r.id] ? ' (' + imp[r.id].length + ' imported)' : '') + '</option>'; }).join('') + '</select></div>' +
+      '<textarea id="s-itext" class="txt" rows="5" placeholder="Syndra&#10;Ahri&#10;Zed"></textarea>' +
+      '<div class="row wrap-r"><button class="btn primary sm" id="s-isave">Save list</button><button class="btn sm" id="s-iclear">Clear list for role</button></div><div class="sub" id="s-imsg" role="status"></div></div>' +
+      '<div class="card stack"><div><h3>Backup</h3><div class="sub">Save progress, notes, pins and history to a file, e.g. to move to another device.</div></div>' +
+      '<div class="row wrap-r"><button class="btn sm" id="s-export">Export backup</button><label class="btn sm" for="s-file">Import backup</label><input type="file" id="s-file" accept=".json,application/json" hidden></div><div class="sub" id="s-bmsg" role="status"></div></div>' +
+      '<div class="card stack"><h3>Data</h3><div class="sub">App version <b>' + esc(L.APP_VERSION) + '</b> \u00B7 Champion data: Riot Data Dragon, patch <b>' + esc(DD.ver || '?') + '</b>' + (DD.offline ? ' (offline cache)' : '') + '.</div>' +
+      '<div class="row wrap-r"><button class="btn sm" id="s-reset-h">Clear scout history</button><button class="btn sm" id="s-reset-p">Reset progress</button><button class="btn sm" id="s-reset-all">Reset everything</button></div></div></div>';
+    var q = function (id) { return view.querySelector(id); };
+    q('#s-full').addEventListener('change', function (e) { L.settings.set({ full: e.target.checked }); });
+    q('#s-isave').addEventListener('click', function () {
+      var r = L.Importer.parse(q('#s-itext').value), role = q('#s-irole').value;
+      if (!r.matched.length) { q('#s-imsg').textContent = 'No champions recognised.' + (r.missing.length ? ' Not found: ' + r.missing.slice(0, 8).join(', ') : ''); return; }
+      L.Order.setImport(role, r.matched);
+      q('#s-imsg').textContent = 'Saved ' + r.matched.length + ' for ' + L.roleLabel(role) + '.' + (r.missing.length ? ' Not found: ' + r.missing.slice(0, 8).join(', ') : '');
+      q('#s-itext').value = '';
+    });
+    q('#s-iclear').addEventListener('click', function () { var role = q('#s-irole').value; L.Order.setImport(role, null); q('#s-imsg').textContent = 'Cleared imported list for ' + L.roleLabel(role) + '.'; });
+    q('#s-export').addEventListener('click', function () { L.Backup.download(); q('#s-bmsg').textContent = 'Backup downloaded.'; });
+    q('#s-file').addEventListener('change', function (e) {
+      var f = e.target.files[0]; if (!f) return;
+      f.text().then(function (txt) {
+        var obj = JSON.parse(txt);
+        if (!confirm('Replace all progress on this device with this backup?')) return;
+        L.Backup.import(obj); location.reload();
+      }).catch(function (err) { q('#s-bmsg').textContent = 'Could not import: ' + err.message; });
+    });
+    q('#s-reset-h').addEventListener('click', function () { if (confirm('Clear your scout history? Train order goes back to the starter list.')) L.History.clear(); });
+    q('#s-reset-p').addEventListener('click', function () { if (confirm('Reset all flashcard, quiz and match progress?')) { L.SRS.reset(); L.Store.del('stats'); L.Store.del('train'); L.Store.del('unlocked'); } });
+    q('#s-reset-all').addEventListener('click', function () { if (confirm('Reset all saved data on this device?')) { L.Store.clearPrefix(''); location.reload(); } });
     return null;
   }
 
@@ -130,10 +149,11 @@
       return;
     }
     Palette.init();
+    try { L.Migrate.run(); } catch (e) { console.warn('Migration skipped: ' + e.message); }
     document.addEventListener('keydown', onKey);
     window.addEventListener('hashchange', go);
     go();
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function () {});
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js?v=2').catch(function () {});
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

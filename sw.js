@@ -1,6 +1,6 @@
-/* Service worker: offline app shell + cached Data Dragon assets */
-var APP = 'lct-app-v1', DDC = 'lct-dd-v1';
-var SHELL = ['./', 'index.html', 'styles.css', 'engine.js', 'scout.js', 'trainer.js', 'app.js', 'data-champions.js', 'data-meta.js', 'manifest.webmanifest', 'icon.svg'];
+/* Service worker V2: network-first app shell (no stale versions) + cached Data Dragon assets */
+var APP = 'lct-app-v2', DDC = 'lct-dd-v1';
+var SHELL = ['./', 'index.html', 'styles.css?v=2', 'engine.js?v=2', 'scout.js?v=2', 'trainer.js?v=2', 'app.js?v=2', 'data-champions.js?v=2', 'data-meta.js?v=2', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(APP).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
 });
@@ -13,7 +13,7 @@ self.addEventListener('fetch', function (e) {
   var u = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
   if (u.hostname === 'ddragon.leagueoflegends.com') {
-    // versioned /cdn/ URLs are immutable -> cache first; versions.json -> network first
+    // versioned /cdn/ URLs never change -> cache first; versions.json stays network
     if (u.pathname.indexOf('/cdn/') === 0) {
       e.respondWith(caches.open(DDC).then(function (c) {
         return c.match(e.request).then(function (hit) {
@@ -24,8 +24,12 @@ self.addEventListener('fetch', function (e) {
     return;
   }
   if (u.origin === location.origin) {
-    e.respondWith(fetch(e.request).then(function (r) {
-      var copy = r.clone(); caches.open(APP).then(function (c) { c.put(e.request, copy); }); return r;
-    }).catch(function () { return caches.match(e.request).then(function (h) { return h || caches.match('index.html'); }); }));
+    // bypass the browser HTTP cache so a new upload is picked up immediately
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(function (r) {
+      if (r.ok) { var copy = r.clone(); caches.open(APP).then(function (c) { c.put(e.request, copy); }); }
+      return r;
+    }).catch(function () {
+      return caches.match(e.request, { ignoreSearch: true }).then(function (h) { return h || caches.match('index.html'); });
+    }));
   }
 });

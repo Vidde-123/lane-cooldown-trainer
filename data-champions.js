@@ -1,4 +1,6 @@
-/* Curated competitive layer. Edit freely each patch.
+/* OPTIONAL extras. The app works for every champion without an entry here:
+   key spells are picked by rules, max order defaults to Q > E > W, and you can
+   pin your own in the app. Entries below only seed better defaults and tips.
    id        = Riot Data Dragon champion id (e.g. "MonkeyKing" for Wukong)
    maxOrder  = primary > secondary > tertiary basic ability
    keys      = "Key Punish Spells": the 1-2 spells that define the lane

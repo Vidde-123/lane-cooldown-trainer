@@ -8,8 +8,8 @@
 
   function saveT() { Store.set('train', T); }
   function st() { return L.settings.get(); }
-  function tiers() { return M.tiers(T.role, st().bracket); }
-  function unlocked() { return M.unlockedCount(T.role, st().bracket, st().full); }
+  function tiers() { return M.tiers(T.role); }
+  function unlocked() { return M.unlockedCount(T.role, st().full); }
   function scopeChamps() {
     var t = tiers(), u = unlocked();
     if (T.scope !== 'all') { var i = +T.scope; if (i < u && t[i]) return t[i]; }
@@ -46,12 +46,22 @@
   });
 
   /* ---------------- Home ---------------- */
+  // Make sure champion data is cached so auto key spells (and tier card counts) are exact
   function home() {
+    var miss = M.pool(T.role).filter(function (id) { return !DD.cached(id); });
+    if (!miss.length) return homeRender();
+    loading('Loading champion data\u2026');
+    Promise.all(miss.map(function (id) { return DD.champ(id).catch(function () { return null; }); }))
+      .then(function () { if (root) homeRender(); });
+  }
+  function homeRender() {
     var s = st(), t = tiers(), u = unlocked(), h = '<div class="stack">';
     h += '<div class="row wrap-r"><h1>Train</h1><span class="sub">Most common matchups first</span></div>';
     h += '<div class="seg" id="roles">' + L.ROLES.map(function (r) { return '<button data-r="' + r.id + '" class="' + (T.role === r.id ? 'on' : '') + '">' + r.label + '</button>'; }).join('') + '</div>';
-    h += '<div class="row wrap-r"><span class="sub">Rank: </span><select id="bracket" aria-label="Rank bracket">' + window.LCT_META.brackets.map(function (b) { return '<option value="' + b.id + '"' + (s.bracket === b.id ? ' selected' : '') + '>' + b.label + '</option>'; }).join('') + '</select>' +
-      '<span class="sub">Server: ' + esc(s.server) + '</span><span class="spacer"></span><label class="row sub" style="gap:6px"><input type="checkbox" id="full"' + (s.full ? ' checked' : '') + '> Full kit (Q W E R)</label></div>';
+    var month = L.History.count(T.role, 30);
+    h += '<div class="row wrap-r"><span class="sub" id="order-why">' + (L.Order.hasHistory(T.role)
+      ? 'Ordered by who you face most (' + month + ' champion' + (month === 1 ? '' : 's') + ' scouted this month), plus cards you miss.'
+      : 'Starter list. Scout opponents to personalize this order.') + '</span><span class="spacer"></span><label class="row sub" style="gap:6px"><input type="checkbox" id="full"' + (s.full ? ' checked' : '') + '> Full kit (Q W E R)</label></div>';
     h += '<div><h2 style="margin-bottom:8px">Matchup tiers</h2><div class="tiers" id="tiers">';
     t.forEach(function (ids, i) {
       var lock = i >= u, ss = M.tierStats(ids, s.full), pct = Math.round(ss.pct * 100);
@@ -72,7 +82,6 @@
       '<a class="mode" href="#/train/quiz" id="m-quiz"><div class="ic">\u26A1</div><h3>Rapid Quiz</h3><div class="sub">Multiple choice or type the number.</div></a></div></div>';
     root.innerHTML = h;
     root.querySelector('#roles').addEventListener('click', function (e) { var b = e.target.closest('[data-r]'); if (!b) return; T.role = b.dataset.r; T.scope = 'all'; saveT(); home(); });
-    root.querySelector('#bracket').addEventListener('change', function (e) { L.settings.set({ bracket: e.target.value }); T.scope = 'all'; saveT(); home(); });
     root.querySelector('#full').addEventListener('change', function (e) { L.settings.set({ full: e.target.checked }); home(); });
     root.querySelector('#tiers').addEventListener('click', function (e) {
       var b = e.target.closest('[data-tier]'); if (!b) return;
@@ -264,8 +273,10 @@
       '<div class="stat"><b>' + (q ? q.bestStreak : 0) + '</b><span>Best quiz streak</span></div>' +
       '<div class="stat"><b>' + (m && m.best != null ? m.best : '\u2014') + '</b><span>Best match (moves)</span></div></div>';
     L.ROLES.forEach(function (r) {
-      var t = M.tiers(r.id, s.bracket), u = M.unlockedCount(r.id, s.bracket, s.full);
-      h += '<div class="card"><div class="row"><h3>' + r.label + '</h3><span class="spacer"></span><span class="sub">' + u + ' / ' + t.length + ' tiers unlocked</span></div><div class="list" style="margin-top:10px">';
+      var t = M.tiers(r.id), u = M.unlockedCount(r.id, s.full), faced = L.History.role(r.id).slice(0, 5);
+      h += '<div class="card"><div class="row"><h3>' + r.label + '</h3><span class="spacer"></span><span class="sub">' + u + ' / ' + t.length + ' tiers unlocked</span></div>' +
+        '<div class="sub" style="margin-top:6px">Most faced: ' + (faced.length ? faced.map(function (f) { return esc((DD.byId[f.id] || {}).name || f.id) + ' \u00D7' + f.n; }).join(', ') : 'nothing scouted yet') + '</div>' +
+        '<div class="list" style="margin-top:10px">';
       t.forEach(function (ids, i) {
         var ss = M.tierStats(ids, s.full), pct = Math.round(ss.pct * 100);
         h += '<div class="li" style="' + (i >= u ? 'opacity:.5' : '') + '"><b style="width:56px">Tier ' + (i + 1) + '</b><div class="bar ' + (pct >= 80 ? 'ok' : '') + '" style="flex:1"><i style="width:' + pct + '%"></i></div><span class="sub" style="width:44px;text-align:right">' + pct + '%</span></div>';

@@ -1,4 +1,4 @@
-/* Pre-Game Scout */
+/* Pre-Game Scout (V2: personal history, edit pins/notes/max order) */
 (function () {
   'use strict';
   var L = window.LCT, esc = L.esc, Store = L.Store, DD = L.DD, CD = L.Cooldowns;
@@ -6,16 +6,15 @@
   var TAGS = { danger: 'Danger spell', punish: 'Punish window', escape: 'Escape', pressure: 'Trade pressure' };
   var S = Object.assign({ role: 'MIDDLE', level: 6, ah: 0, sel: {}, active: 'BOTTOM' }, Store.get('scout', {}));
   if (!S.sel) S.sel = {};
-  var root = null, token = 0, kitCache = {};
+  var root = null, token = 0, kitCache = {}, editing = null;
 
   function save() { Store.set('scout', S); }
   function kit(id) {
     if (!kitCache[id]) kitCache[id] = L.Kit.get(id).catch(function (e) { delete kitCache[id]; throw e; });
     return kitCache[id];
   }
-  function bracket() { return L.settings.get().bracket; }
   function stripRole() { return S.role === 'DUO' ? S.active : S.role; }
-  function stripIds() { return L.Mastery.pool(stripRole(), bracket()).slice(0, 12); }
+  function stripIds() { return L.Mastery.pool(stripRole()).slice(0, 12); }
   function selectedFor(r) { return S.sel[r] || null; }
   function activeRoleLabel() {
     if (S.role === 'DUO') return S.active === 'BOTTOM' ? 'Enemy ADC' : 'Enemy Support';
@@ -26,13 +25,15 @@
     mount: function (el) { root = el; render(); return function () { root = null; token++; }; },
     isDuo: function () { return S.role === 'DUO'; },
     pick: function (id) {
-      if (S.role === 'DUO') { S.sel[S.active] = id; if (S.active === 'BOTTOM') S.active = 'UTILITY'; }
-      else S.sel[S.role] = id;
+      var role = stripRole();
+      L.History.record(role, id);
+      S.sel[role] = id;
+      if (S.role === 'DUO' && S.active === 'BOTTOM') S.active = 'UTILITY';
       save(); if (root) render();
     },
     toggleActive: function () { if (S.role !== 'DUO') return; S.active = S.active === 'BOTTOM' ? 'UTILITY' : 'BOTTOM'; save(); if (root) render(); },
     paletteTarget: function () { return activeRoleLabel(); },
-    paletteBoost: function () { return L.Mastery.pool(stripRole(), bracket()); },
+    paletteBoost: function () { return L.Mastery.pool(stripRole()); },
     state: function () { return S; }
   });
 
@@ -40,20 +41,17 @@
 
   function render() {
     if (!root) return;
-    var ids = stripIds(), cur = selectedFor(stripRole());
-    var h = '';
-    h += '<div class="stack">';
+    var ids = stripIds(), cur = selectedFor(stripRole()), personal = L.Order.hasHistory(stripRole());
+    var h = '<div class="stack">';
     h += '<div class="row wrap-r"><h1>Scout</h1><span class="sub">Enemy laner cooldowns at a glance</span><span class="spacer"></span><span class="sub hide-touch">Just start typing to search</span></div>';
     h += '<div class="seg" role="tablist" id="roletabs">' + TABS.map(function (t) {
       return '<button role="tab" data-role="' + t[0] + '" class="' + (S.role === t[0] ? 'on' : '') + '">' + t[1] + '</button>';
     }).join('') + '</div>';
     if (S.role === 'DUO') {
       h += '<div class="duo-tabs"><div class="seg" id="duotabs"><button data-active="BOTTOM" class="' + (S.active === 'BOTTOM' ? 'on' : '') + '">Enemy ADC</button><button data-active="UTILITY" class="' + (S.active === 'UTILITY' ? 'on' : '') + '">Enemy Support</button></div></div>';
-      h += '<div class="row wrap-r" style="gap:6px"><span class="sub">Popular duos:</span>' + (window.LCT_META.botDuos || []).map(function (d, i) {
-        return '<button class="chip" data-duo="' + i + '">' + esc((DD.byId[d[0]] || {}).name || d[0]) + ' + ' + esc((DD.byId[d[1]] || {}).name || d[1]) + '</button>';
-      }).join('') + '</div>';
     }
-    h += '<div><div class="sub" style="margin-bottom:2px">Top ' + esc(L.roleLabel(stripRole())) + ' picks (' + esc(bracketLabel()) + ')</div><div class="strip" id="strip">' + ids.map(function (id) {
+    h += '<div><div class="row" style="gap:8px;margin-bottom:2px"><span class="sub">Your most faced ' + esc(L.roleLabel(stripRole())) + 's</span>' +
+      (personal ? '' : '<span class="chip">Starter list</span>') + '</div><div class="strip" id="strip">' + ids.map(function (id) {
       var c = DD.byId[id]; if (!c) return '';
       return '<button data-id="' + id + '" class="' + (cur === id ? 'on' : '') + '" title="' + esc(c.name) + '">' + portrait(id) + '<span>' + esc(c.name) + '</span></button>';
     }).join('') + '</div></div>';
@@ -69,26 +67,15 @@
     renderPanels();
   }
 
-  function bracketLabel() {
-    var b = (window.LCT_META.brackets || []).filter(function (x) { return x.id === bracket(); })[0];
-    return b ? b.label : 'All ranks';
-  }
-
   function bind() {
     root.querySelector('#roletabs').addEventListener('click', function (e) {
       var b = e.target.closest('[data-role]'); if (!b) return;
-      S.role = b.dataset.role; save(); render();
+      S.role = b.dataset.role; editing = null; save(); render();
     });
     var dt = root.querySelector('#duotabs');
     if (dt) dt.addEventListener('click', function (e) {
       var b = e.target.closest('[data-active]'); if (!b) return;
       S.active = b.dataset.active; save(); render();
-    });
-    root.querySelectorAll('[data-duo]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var d = window.LCT_META.botDuos[+b.dataset.duo];
-        S.sel.BOTTOM = d[0]; S.sel.UTILITY = d[1]; save(); render();
-      });
     });
     root.querySelector('#strip').addEventListener('click', function (e) {
       var b = e.target.closest('[data-id]'); if (!b) return;
@@ -109,6 +96,26 @@
       root.querySelectorAll('#ahseg button').forEach(function (x) { x.classList.toggle('on', +x.dataset.ah === S.ah); });
       renderPanels();
     });
+    root.querySelector('#panels').addEventListener('click', onPanelClick);
+  }
+
+  function onPanelClick(e) {
+    var b;
+    if ((b = e.target.closest('[data-edit]'))) { editing = editing === b.dataset.edit ? null : b.dataset.edit; renderPanels(); return; }
+    var p = e.target.closest('[data-editp]'); if (!p) return;
+    var id = p.dataset.editp;
+    if ((b = e.target.closest('[data-ek]'))) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }
+    if ((b = e.target.closest('[data-eo]'))) { p.querySelectorAll('[data-eo]').forEach(function (x) { x.classList.toggle('on', x === b); }); return; }
+    if (e.target.closest('[data-ecancel]')) { editing = null; renderPanels(); return; }
+    if (e.target.closest('[data-ereset]')) { L.Custom.reset(id); delete kitCache[id]; editing = null; renderPanels(); return; }
+    if (e.target.closest('[data-esave]')) {
+      var keys = [].map.call(p.querySelectorAll('[data-ek].on'), function (x) { return x.dataset.ek; });
+      if (!keys.length || keys.length > 3) { p.querySelector('.ehint').textContent = 'Pick 1 to 3 key spells.'; return; }
+      var ob = p.querySelector('[data-eo].on'), note = p.querySelector('textarea').value.trim().slice(0, 140);
+      var order = ob ? ob.dataset.eo : null;
+      L.Custom.set(id, { keys: keys, order: order === L.Kit.defaultOrder(id) ? null : order, note: note });
+      delete kitCache[id]; editing = null; renderPanels();
+    }
   }
 
   function renderPanels() {
@@ -147,25 +154,40 @@
     var r = ranks[key.slot], shown = Math.max(1, r);
     var now = CD.at(sp.cd, shown, S.ah);
     var r1 = CD.at(sp.cd, 1, S.ah), rmax = CD.at(sp.cd, sp.cd.length, S.ah);
-    var learned = r > 0;
-    var flag = !learned ? '<span class="chip">Not skilled until Lv ' + CD.firstLevel(key.slot, k.order) + '</span>' : '<span class="chip">Rank ' + r + '</span>';
+    var flag = r > 0 ? '<span class="chip">Rank ' + r + '</span>' : '<span class="chip">Not skilled until Lv ' + CD.firstLevel(key.slot, k.order) + '</span>';
     return '<article class="hero ' + (key.tag === 'danger' ? 'danger' : key.tag === 'punish' ? 'punish' : '') + '" data-key="' + key.slot + '">' +
       '<div class="hero-top"><div class="spell"><img src="' + DD.spellImg(sp.icon) + '" alt="" width="52" height="52" loading="lazy"><b>' + key.slot + '</b></div>' +
-      '<div style="min-width:0"><div class="row wrap-r" style="gap:6px"><span class="chip ' + key.tag + '">' + (TAGS[key.tag] || key.tag) + '</span>' + flag + '</div>' +
+      '<div style="min-width:0"><div class="row wrap-r" style="gap:6px"><span class="chip ' + key.tag + '">' + (TAGS[key.tag] || key.tag) + '</span>' + flag +
+      (key.pinned ? '<span class="chip accent">Pinned</span>' : '') + '</div>' +
       '<div style="font-weight:600;margin-top:4px;overflow:hidden;text-overflow:ellipsis">' + esc(sp.name) + '</div></div></div>' +
       '<div><div class="cd-big" data-cd="' + key.slot + '">' + CD.fmt(now) + '<small>' + (S.ah ? '+' + S.ah + ' AH' : 'base') + '</small></div>' +
       '<div class="sub" style="margin-top:4px">Rank 1: ' + CD.fmt(r1) + ' \u00B7 Max: ' + CD.fmt(rmax) + '</div></div>' +
-      '<p class="tip">' + esc(key.tip) + '</p></article>';
+      (key.tip ? '<p class="tip">' + esc(key.tip) + (key.auto ? ' <span class="auto">auto</span>' : '') + '</p>' : '') + '</article>';
+  }
+
+  function editPanel(k) {
+    var slots = k.keys.map(function (x) { return x.slot; });
+    return '<div class="card tight stack editp" data-editp="' + k.id + '">' +
+      '<div><div class="sub" style="margin-bottom:6px">Key spells (pick 1 to 3)</div><div class="row wrap-r" style="gap:6px">' +
+      'QWER'.split('').map(function (s) { var on = slots.indexOf(s) >= 0; return '<button class="chip ek' + (on ? ' on' : '') + '" data-ek="' + s + '" aria-pressed="' + on + '">' + s + '</button>'; }).join('') +
+      '</div></div>' +
+      '<div><div class="sub" style="margin-bottom:6px">Skill max order</div><div class="seg">' +
+      L.ORDERS.map(function (o) { return '<button data-eo="' + o + '" class="' + (k.order === o ? 'on' : '') + '">' + o.split('').join('\u203A') + '</button>'; }).join('') + '</div></div>' +
+      '<div class="field"><label class="sub" for="note-' + k.id + '">Your note (max 140)</label><textarea id="note-' + k.id + '" class="txt" rows="2" maxlength="140">' + esc(k.note) + '</textarea></div>' +
+      '<div class="row wrap-r"><button class="btn primary sm" data-esave>Save</button><button class="btn sm" data-ecancel>Cancel</button><span class="spacer"></span><button class="btn sm" data-ereset>Reset to auto</button></div>' +
+      '<div class="sub ehint"></div></div>';
   }
 
   function champPanel(k) {
     var ranks = CD.ranksAtLevel(S.level, k.order);
     var o = k.order.split('').join(' <i>\u203A</i> ');
     var h = '<section class="stack" data-champ="' + k.id + '"><div class="champ-head">' + portrait(k.id) +
-      '<div><h2>' + esc(k.name) + '</h2><div class="row wrap-r" style="gap:8px"><span class="order">' + o + '</span>' +
-      (k.curated ? '' : '<span class="chip punish">Unverified max order</span>') +
-      '</div></div></div>';
+      '<div style="min-width:0;flex:1"><h2>' + esc(k.name) + '</h2><div class="row wrap-r" style="gap:8px"><span class="order">' + o + '</span>' +
+      (k.orderCustom ? '<span class="chip accent">Your order</span>' : '') + '</div></div>' +
+      '<button class="btn sm" data-edit="' + k.id + '" aria-expanded="' + (editing === k.id) + '">\u270E Edit</button></div>';
+    if (k.note) h += '<div class="note">' + esc(k.note) + '</div>';
     if (k.notes) h += '<div class="sub">' + esc(k.notes) + '</div>';
+    if (editing === k.id) h += editPanel(k);
     h += '<div class="heroes">' + k.keys.map(function (key) { return heroCard(k, key, ranks); }).join('') + '</div>';
     h += '<div class="tablewrap"><table class="kit"><thead><tr><th style="text-align:left;padding-left:10px">Ability</th>' +
       [1, 2, 3, 4, 5].map(function (n) { return '<th>R' + n + '</th>'; }).join('') + '</tr></thead><tbody>';
